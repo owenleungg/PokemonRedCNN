@@ -1,3 +1,4 @@
+import argparse
 import numpy as np
 import torch
 import torch.nn as nn
@@ -85,6 +86,23 @@ def get_model_name(name, batch_size, learning_rate, epoch):
     )
     return str(CHECKPOINTS_DIR / base)
 
+# helper adapted from lab 5
+def get_accuracy(model, data_loader):
+
+    model.eval()
+    correct = 0
+    total = 0
+    with torch.no_grad():
+        for data in data_loader:
+            inputs_img, inputs_ram, labels = data
+            logits = model(inputs_img, inputs_ram)
+            preds = logits.argmax(dim=1)
+            correct += (preds == labels).sum().item()
+            total += labels.size(0)
+    model.train()
+    return correct / total if total > 0 else 0.0
+
+
 def evaluate(net, loader, criterion):
     """ Evaluate the network on the validation set.
 
@@ -114,6 +132,37 @@ def evaluate(net, loader, criterion):
 
     net.train()
     return err, loss
+
+
+def evaluate_checkpoint_on_folder(
+    checkpoint_path: Path,
+    data_dir: Path,
+    batch_size: int = 64,
+):
+    """Classification error and loss on all rows in data_dir/images + labels.csv."""
+    checkpoint_path = Path(checkpoint_path)
+    if not checkpoint_path.is_absolute():
+        checkpoint_path = CHECKPOINTS_DIR / checkpoint_path
+    images_dir = data_dir / "images"
+    labels_csv = data_dir / "labels.csv"
+    transform = transforms.Compose([transforms.ToTensor()])
+    dataset = PokemonRedDataset(images_dir, labels_csv, transform=transform)
+    if len(dataset) == 0:
+        raise FileNotFoundError(
+            f"No samples found under {data_dir} (need images/ and labels.csv)."
+        )
+    loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
+    net = PokemonRedCNN()
+    state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    net.load_state_dict(state)
+    criterion = nn.CrossEntropyLoss()
+    err, loss = evaluate(net, loader, criterion)
+    acc = 1.0 - err
+    print(
+        f"Samples: {len(dataset)} | Error: {err:.4f} | Accuracy: {acc:.4f} | Avg loss: {loss:.4f}"
+    )
+    return err, loss
+
 
 ###############################################################################
 # Training Curve
@@ -149,7 +198,15 @@ def plot_training_curve(path):
     plt.legend(loc='best')
     plt.show()
 
-def train_net(net, batch_size=64, learning_rate=0.01, num_epochs=30, train_loader=None, val_loader=None):
+def train_net(
+    net,
+    batch_size=64,
+    learning_rate=0.01,
+    num_epochs=30,
+    train_loader=None,
+    val_loader=None,
+    test_loader=None,
+):
     ########################################################################
     # Train a classifier on 8 Pokemon Red actions
     target_classes = TARGET_CLASSES
@@ -221,13 +278,46 @@ def train_net(net, batch_size=64, learning_rate=0.01, num_epochs=30, train_loade
     np.savetxt("{}_train_loss.csv".format(model_path), train_loss)
     np.savetxt("{}_val_err.csv".format(model_path), val_err)
     np.savetxt("{}_val_loss.csv".format(model_path), val_loss)
+    if test_loader is not None:
+        test_acc = get_accuracy(net, test_loader)
+        print(f"Test set accuracy: {test_acc:.4f}")
 
 
 if __name__ == "__main__":
-    import sys
+    parser = argparse.ArgumentParser(description="Train or evaluate PokemonRedCNN.")
+    parser.add_argument(
+        "--plot",
+        type=str,
+        metavar="PATH",
+    )
+    parser.add_argument(
+        "--eval-hidden",
+        type=str,
+        metavar="CHECKPOINT",
+    )
+    parser.add_argument(
+        "--eval-main",
+        type=str,
+        metavar="CHECKPOINT",
+    )
+    parser.add_argument(
+        "--dataset-dir",
+        type=str,
+        default="hidden_dataset",
+    )
+    args = parser.parse_args()
 
-    if len(sys.argv) >= 3 and sys.argv[1] == "--plot":
-        plot_training_curve(sys.argv[2])
+    if args.plot is not None:
+        plot_training_curve(args.plot)
+    elif args.eval_main is not None or args.eval_hidden is not None:
+        if args.eval_main is not None:
+            print("=== Main dataset (dataset/) ===", flush=True)
+            evaluate_checkpoint_on_folder(args.eval_main, _PROJECT_ROOT / "dataset")
+        if args.eval_hidden is not None:
+            print("=== Holdout (see --dataset-dir) ===", flush=True)
+            evaluate_checkpoint_on_folder(
+                args.eval_hidden, _PROJECT_ROOT / args.dataset_dir
+            )
     else:
         net = PokemonRedCNN()
         train_net(net, batch_size=64, learning_rate=0.01, num_epochs=30)

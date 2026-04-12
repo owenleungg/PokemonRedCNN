@@ -9,6 +9,7 @@ import torch
 from pyboy import PyBoy
 from torchvision import transforms
 
+from emulator_utils import load_state_from_path, resolve_state_path
 from model import PokemonRedCNN
 from ram_utils import read_ram_vector
 
@@ -64,6 +65,13 @@ def main():
         type=str,
         help="Checkpoint name (e.g. model_PokemonRedCNN_bs64_lr0.01_epoch29)",
     )
+    parser.add_argument(
+        "--state",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="PyBoy .state file: relative names resolve under save_states/; absolute paths are used as-is.",
+    )
     args = parser.parse_args()
     ckpt = Path(args.checkpoint)
     if not ckpt.is_absolute():
@@ -78,6 +86,12 @@ def main():
         window="SDL2",
         sound_emulated=False,
     )
+    if args.state is not None:
+        state_path = resolve_state_path(args.state)
+        if not state_path.is_file():
+            raise FileNotFoundError(f"State file not found: {state_path}")
+        load_state_from_path(pyboy, state_path)
+        print(f"Loaded emulator state from {state_path}", flush=True)
 
     game_frame = 0
     print("Running AI. Close the PyBoy window to exit.")
